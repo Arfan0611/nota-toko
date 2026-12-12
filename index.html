@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nota Termal</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style id="pageStyle">@page { size: 58mm 200mm; margin: 0; }</style>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Arial, sans-serif; background: #eef1f4; color: #222; }
+  .app { max-width: 1000px; margin: 0 auto; padding: 10px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tabs button { flex: 1; padding: 10px 4px; border: 0; border-radius: 8px; background: #dde2e8; font-weight: bold; cursor: pointer; }
+  .tabs button.aktif { background: #1e6f5c; color: #fff; }
+  .panel { display: none; } .panel.aktif { display: block; }
+  .kartu { background: #fff; border-radius: 10px; padding: 10px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  label { display: block; font-size: 13px; margin: 8px 0 3px; color: #555; }
+  input, select { padding: 8px; border: 1px solid #ccd; border-radius: 6px; font-size: 14px; width: 100%; }
+  input[type=checkbox] { width: auto; }
+  .baris { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .baris > .isi { flex: 1; min-width: 120px; }
+  .btn { padding: 9px 12px; border: 0; border-radius: 8px; background: #1e6f5c; color: #fff; font-weight: bold; cursor: pointer; }
+  .btn.abu { background: #6b7785; } .btn.merah { background: #c0392b; } .btn.biru { background: #2463a8; }
+  .btn.besar { padding: 12px 18px; font-size: 16px; }
+  .btn:disabled { opacity: .5; }
+  .pesan { padding: 8px; border-radius: 6px; margin-top: 8px; display: none; font-size: 14px; }
+  .pesan.ok { display: block; background: #e3f6ec; color: #17603f; }
+  .pesan.err { display: block; background: #fde8e6; color: #9b2c20; }
+  .pesan.info { display: block; background: #eef4ff; color: #1d4f8c; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 6px; border-bottom: 1px solid #eee; text-align: left; }
+  .angka { text-align: right; }
+  .total-besar { font-size: 22px; font-weight: bold; text-align: right; margin-top: 6px; }
+  .status-bt { font-size: 13px; padding: 6px 10px; border-radius: 20px; background: #eee; }
+  .status-bt.on { background: #e3f6ec; color: #17603f; font-weight: bold; }
+  details { margin-top: 8px; font-size: 14px; }
+  details label { display: inline; margin-right: 10px; }
+
+  /* ===== TOOLBAR SEPERTI WORD ===== */
+  .toolbar { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: #f6f7f9; border: 1px solid #dde; border-radius: 8px; position: sticky; top: 0; z-index: 5; }
+  .toolbar button, .toolbar select { padding: 6px 9px; border: 1px solid #ccd; background: #fff; border-radius: 6px; font-size: 14px; cursor: pointer; width: auto; }
+  .toolbar .sep { width: 1px; background: #ccd; margin: 0 2px; }
+  .mode { padding: 8px; border-radius: 6px; margin: 8px 0; font-size: 14px; }
+  .mode.template { background: #eef4ff; color: #1d4f8c; }
+  .mode.nota { background: #fff4e0; color: #8a5300; }
+  .kertas-wrap { background: #cfd4da; padding: 16px 6px 24px; border-radius: 8px; display: flex; flex-direction: column; align-items: center; overflow: auto; margin-top: 8px; }
+  .batas-editor { color: #c0392b; font-size: 12px; font-weight: bold; text-align: center; border-top: 2px dashed #c0392b; padding-top: 3px; margin-top: 2px; }
+
+  /* ===== GAYA NOTA (sama di editor & hasil cetak) ===== */
+  .nota { background: #fff; color: #000; padding: 2mm 3mm 1mm; line-height: 1.3; font-family: monospace; word-break: break-word; }
+  .nota:focus { outline: 2px solid #1e6f5c; }
+  .nota hr.garis { border: 0; border-top: 1px dashed #000; margin: 3px 0; }
+  .nota .kv { display: flex; justify-content: space-between; gap: 6px; }
+  .nota .kv > span:last-child { text-align: right; }
+  .nota .item, .nota .item-nama { display: block; }
+  .nota img { max-width: 100%; height: auto; }
+  .nota img.dipilih { outline: 2px dashed #2463a8; }
+  .nota p { margin: 0; }
+  .nota .tanda-potong { text-align: center; font-size: 10px; margin-top: 4px; white-space: nowrap; overflow: hidden; }
+  #editor { min-height: 40mm; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+
+  #areaRender { position: fixed; left: -5000px; top: 0; background: #fff; }
+  #areaCetak { display: none; }
+  @media print {
+    body { background: #fff; }
+    .app { display: none !important; }
+    #areaCetak { display: block !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- Hanya muncul di versi luar (GitHub Pages): hubungkan ke Google Sheet -->
+  <div id="kartuKoneksi" class="kartu" style="display:none">
+    <b>Hubungkan ke Google Sheet</b>
+    <label>Link aplikasi web Apps Script (berakhiran /exec)</label>
+    <input id="apiUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    <label>PIN (sama dengan "pinApi" di sheet Pengaturan)</label>
+    <input id="apiPin" type="password">
+    <div class="baris" style="margin-top:8px"><button class="btn" onclick="simpanKoneksi()">Hubungkan</button></div>
+    <div id="pesanKoneksi" class="pesan"></div>
+  </div>
+
+  <div class="tabs">
+    <button class="aktif" onclick="bukaTab('tabEditor', this)">Edit Nota</button>
+    <button onclick="bukaTab('tabKasir', this)">Kasir</button>
+    <button onclick="bukaTab('tabRiwayat', this)">Riwayat</button>
+  </div>
+
+  <!-- ================= TAB EDITOR ================= -->
+  <div id="tabEditor" class="panel aktif">
+    <div class="kartu">
+      <div class="baris">
+        <button class="btn biru" onclick="pilihPrinterKlik()">Pilih Printer Bluetooth</button>
+        <span id="statusBT" class="status-bt">Printer belum terhubung</span>
+      </div>
+      <details>
+        <summary>Pengaturan cetak</summary>
+        <div style="margin-top:6px">
+          <label><input type="checkbox" id="setTandaBatas"> Cetak tanda "potong di sini"</label>
+          <label><input type="checkbox" id="setPotong"> Potong otomatis (printer berpisau)</label>
+        </div>
+        <div class="baris" style="margin-top:6px">
+          <div style="width:170px"><label>Jarak sesudah tulisan terakhir</label>
+            <select id="setFeed"><option value="0">0 baris</option><option value="1">1 baris</option><option value="2">2 baris</option>
+              <option value="3">3 baris</option><option value="4">4 baris</option><option value="5">5 baris</option><option value="6">6 baris</option></select></div>
+          <div style="width:100px"><label>Kertas</label>
+            <select id="lebarKertas"><option value="58">58 mm</option><option value="80">80 mm</option></select></div>
+          <div style="width:90px"><label>Huruf dasar</label>
+            <select id="ukuranFont"><option>9</option><option>10</option><option>11</option><option>12</option><option>13</option><option>14</option></select></div>
+        </div>
+        <div class="baris" style="margin-top:8px">
+          <button class="btn abu" onclick="cetakRawBT()">Cetak via RawBT</button>
+          <button class="btn abu" onclick="cetakDialog()">Cetak lewat dialog browser</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="kartu">
+      <div class="baris">
+        <div class="isi"><label>Template</label><select id="pilihTemplate" onchange="bukaTemplate(this.value)"></select></div>
+      </div>
+      <div class="baris" style="margin-top:8px" id="tombolTemplate">
+        <button class="btn" onclick="simpanTpl()">Simpan</button>
+        <button class="btn abu" onclick="simpanTplBaru()">Simpan Sebagai...</button>
+        <button class="btn abu" onclick="notaKosong()">Kertas Kosong</button>
+        <button class="btn biru" onclick="jadikanAktif()">Pakai di Kasir</button>
+        <button class="btn merah" onclick="hapusTpl()">Hapus</button>
+      </div>
+      <div class="baris" style="margin-top:8px;display:none" id="tombolNota">
+        <button class="btn abu" onclick="bukaTemplate(document.getElementById('pilihTemplate').value)">Kembali ke Template</button>
+      </div>
+      <div id="infoMode" class="mode template"></div>
+      <div class="baris"><button class="btn besar" onclick="cetakBluetooth()" style="flex:1">CETAK</button></div>
+      <div id="pesanEditor" class="pesan"></div>
+    </div>
+
+    <div class="toolbar" id="toolbar">
+      <button data-cmd="bold" title="Tebal"><b>B</b></button>
+      <button data-cmd="italic" title="Miring"><i>I</i></button>
+      <button data-cmd="underline" title="Garis bawah"><u>U</u></button>
+      <select id="ukuranTeks" title="Ukuran huruf">
+        <option value="">Ukuran</option><option value="1">Sangat kecil</option><option value="2">Kecil</option>
+        <option value="3">Normal</option><option value="4">Agak besar</option><option value="5">Besar</option><option value="6">Sangat besar</option>
+      </select>
+      <select id="jenisHuruf" title="Jenis huruf">
+        <option value="">Huruf</option><option value="monospace">Monospace</option><option value="Courier New">Courier New</option>
+        <option value="Arial">Arial</option><option value="Times New Roman">Times New Roman</option>
+      </select>
+      <span class="sep"></span>
+      <button data-cmd="justifyLeft">Kiri</button>
+      <button data-cmd="justifyCenter">Tengah</button>
+      <button data-cmd="justifyRight">Kanan</button>
+      <span class="sep"></span>
+      <button onclick="sisipGaris()">Garis</button>
+      <button onclick="sisipKiriKanan()">Kiri | Kanan</button>
+      <button onclick="document.getElementById('fileGambar').click()">Gambar</button>
+      <select id="ukuranGambar" title="Klik gambar dulu, lalu pilih ukuran">
+        <option value="">Ukuran gambar</option><option value="30">30%</option><option value="50">50%</option><option value="70">70%</option><option value="100">100%</option>
+      </select>
+      <select id="sisipData">
+        <option value="">+ Data otomatis</option>
+        <option value="{NO_NOTA}">No Nota</option><option value="{TANGGAL}">Tanggal</option>
+        <option value="{KASIR}">Kasir</option><option value="{PELANGGAN}">Pelanggan</option>
+        <option value="{DAFTAR_BARANG}">Daftar Barang</option><option value="{SUBTOTAL}">Subtotal</option>
+        <option value="{DISKON}">Diskon</option><option value="{TOTAL}">Total</option>
+        <option value="{BAYAR}">Bayar</option><option value="{KEMBALI}">Kembali</option>
+      </select>
+      <span class="sep"></span>
+      <button data-cmd="undo">Undo</button>
+      <button data-cmd="redo">Redo</button>
+      <button data-cmd="removeFormat">Hapus format</button>
+      <input type="file" id="fileGambar" accept="image/*" style="display:none" onchange="sisipGambar(this)">
+    </div>
+
+    <div class="kertas-wrap">
+      <div id="editor" class="nota" contenteditable="true" spellcheck="false"></div>
+      <div class="batas-editor" id="batasEditor">&#9986; BATAS POTONG &mdash; printer berhenti setelah tulisan terakhir</div>
+    </div>
+  </div>
+
+  <!-- ================= TAB KASIR ================= -->
+  <div id="tabKasir" class="panel">
+    <div class="grid">
+      <div class="kartu">
+        <label>Pilih barang</label>
+        <div class="baris">
+          <select id="pilihProduk" class="isi" style="flex:3"></select>
+          <input id="qty" type="number" min="1" value="1" style="width:70px">
+          <button class="btn" onclick="tambahItem()">Tambah</button>
+        </div>
+        <label>Barang manual</label>
+        <div class="baris">
+          <input id="manualNama" placeholder="Nama barang" class="isi" style="flex:3">
+          <input id="manualHarga" type="number" placeholder="Harga" style="width:110px">
+          <button class="btn abu" onclick="tambahManual()">Tambah</button>
+        </div>
+        <label>Kasir</label><input id="kasirNama">
+        <label>Pelanggan</label><input id="pelanggan" placeholder="opsional">
+        <label><input type="checkbox" id="langsungCetak"> Langsung cetak ke printer Bluetooth (tanpa edit dulu)</label>
+      </div>
+      <div class="kartu">
+        <table><thead><tr><th>Barang</th><th class="angka">Qty</th><th class="angka">Jumlah</th></tr></thead>
+          <tbody id="keranjang"></tbody></table>
+        <div class="baris" style="justify-content:space-between;margin-top:8px"><span>Subtotal</span><b id="subtotal">0</b></div>
+        <label>Diskon (Rp)</label><input id="diskon" type="number" value="0" oninput="hitung()">
+        <div class="total-besar" id="total">Rp 0</div>
+        <label>Bayar (Rp), kosongkan jika uang pas</label><input id="bayar" type="number" oninput="hitung()">
+        <div style="text-align:right;margin:6px 0">Kembali: <b id="kembali">0</b></div>
+        <div class="baris">
+          <button class="btn merah" onclick="kosongkan()">Batal</button>
+          <button class="btn" id="btnSimpan" onclick="simpanTrx()" style="flex:1">Simpan Nota</button>
+        </div>
+        <div id="pesanKasir" class="pesan"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TAB RIWAYAT ================= -->
+  <div id="tabRiwayat" class="panel">
+    <div class="kartu">
+      <div class="baris">
+        <input id="cariNota" class="isi" placeholder="Nomor nota, mis. NT-20261212-0001">
+        <button class="btn" onclick="bukaNotaLama(document.getElementById('cariNota').value)">Buka</button>
+        <button class="btn abu" onclick="muatRiwayat()">Muat Ulang</button>
+      </div>
+      <table style="margin-top:10px"><thead><tr><th>No Nota</th><th>Waktu</th><th class="angka">Total</th><th></th></tr></thead>
+        <tbody id="tabelRiwayat"></tbody></table>
+    </div>
+  </div>
+</div>
+
+<div id="areaRender"></div>
+<div id="areaCetak"></div>
+
+<script>
+  /* =====================================================================
+     KONEKSI KE GOOGLE SHEET
+     - Dibuka dari link Apps Script  : memakai google.script.run
+     - Dibuka dari GitHub Pages (luar): memakai fetch ke link /exec + PIN
+     ===================================================================== */
+  const DI_APPS_SCRIPT = typeof google !== 'undefined' && google.script && google.script.run;
+
+  function api(fn, ...args) {
+    if (DI_APPS_SCRIPT) {
+      return new Promise((ok, gagal) => google.script.run.withSuccessHandler(ok).withFailureHandler(gagal)[fn](...args));
+    }
+    const url = localStorage.getItem('notaApiUrl');
+    if (!url) { document.getElementById('kartuKoneksi').style.display = 'block'; return Promise.reject(new Error('Hubungkan ke Google Sheet dulu.')); }
+    return fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn, args, pin: localStorage.getItem('notaPin') || '' }),
+    }).then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.error); return j.data; });
+  }
+  function simpanKoneksi() {
+    localStorage.setItem('notaApiUrl', document.getElementById('apiUrl').value.trim());
+    localStorage.setItem('notaPin', document.getElementById('apiPin').value.trim());
+    muatAwal();
+  }
+
+  /* ===================================================================== */
+  let SET = {}, TEMPLATES = [], PRODUK = [], KERANJANG = [];
+  let MODE = 'template', rangeTersimpan = null, gambarDipilih = null;
+  const editor = document.getElementById('editor');
+  const $ = id => document.getElementById(id);
+  const rp = n => (Number(n) || 0).toLocaleString('id-ID');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function pesan(id, t, jenis) { const e = $(id); e.className = 'pesan ' + (jenis === true ? 'ok' : jenis || 'err'); e.textContent = t; }
+  const gagal = id => e => pesan(id, e.message || e, false);
+  const tidur = ms => new Promise(r => setTimeout(r, ms));
+
+  function muatAwal() {
+    api('getDataAwal').then(d => {
+      $('kartuKoneksi').style.display = 'none';
+      SET = d.pengaturan; TEMPLATES = d.templates; PRODUK = d.produk;
+      $('lebarKertas').value = SET.lebarKertas || '58';
+      $('ukuranFont').value = SET.ukuranFont || '11';
+      $('setTandaBatas').checked = SET.tandaBatas !== 'TIDAK';
+      $('setPotong').checked = SET.potongOtomatis !== 'TIDAK';
+      $('setFeed').value = SET.barisFeed || '3';
+      $('pilihProduk').innerHTML = PRODUK.map((p, i) => `<option value="${i}">${esc(p.nama)} - Rp ${rp(p.harga)}</option>`).join('');
+      isiDaftarTemplate(SET.templateAktif);
+      bukaTemplate($('pilihTemplate').value);
+      renderKeranjang();
+    }).catch(e => {
+      if (!DI_APPS_SCRIPT) { $('kartuKoneksi').style.display = 'block'; pesan('pesanKoneksi', e.message || e, false); }
+      else pesan('pesanEditor', e.message || e, false);
+    });
+  }
+  if (!DI_APPS_SCRIPT) {
+    $('apiUrl').value = localStorage.getItem('notaApiUrl') || '';
+    $('apiPin').value = localStorage.getItem('notaPin') || '';
+  }
+  muatAwal();
+
+  function bukaTab(id, btn) {
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('aktif'));
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('aktif'));
+    $(id).classList.add('aktif');
+    (btn || document.querySelector(`.tabs button[onclick*="${id}"]`)).classList.add('aktif');
+    if (id === 'tabRiwayat') muatRiwayat();
+  }
+
+  /* ---------------- PENGATURAN CETAK ---------------- */
+  function terapkanKertas() {
+    const lebar = Number(SET.lebarKertas) === 80 ? 80 : 58;
+    editor.style.width = lebar + 'mm';
+    editor.style.fontSize = (Number(SET.ukuranFont) || 11) + 'px';
+    $('batasEditor').style.width = lebar + 'mm';
+  }
+  function simpanSetelanCetak() {
+    SET.lebarKertas = $('lebarKertas').value; SET.ukuranFont = $('ukuranFont').value;
+    SET.tandaBatas = $('setTandaBatas').checked ? 'YA' : 'TIDAK';
+    SET.potongOtomatis = $('setPotong').checked ? 'YA' : 'TIDAK';
+    SET.barisFeed = $('setFeed').value;
+    terapkanKertas();
+    api('simpanPengaturan', { lebarKertas: SET.lebarKertas, ukuranFont: SET.ukuranFont, tandaBatas: SET.tandaBatas,
+      potongOtomatis: SET.potongOtomatis, barisFeed: SET.barisFeed }).catch(gagal('pesanEditor'));
+  }
+  ['lebarKertas', 'ukuranFont', 'setTandaBatas', 'setPotong', 'setFeed'].forEach(id => $(id).onchange = simpanSetelanCetak);
+
+  /* ---------------- TEMPLATE ---------------- */
+  function isiDaftarTemplate(pilih) {
+    $('pilihTemplate').innerHTML = TEMPLATES.map(t =>
+      `<option value="${esc(t.nama)}">${esc(t.nama)}${t.nama === SET.templateAktif ? ' (dipakai Kasir)' : ''}</option>`).join('');
+    if (pilih && TEMPLATES.some(t => t.nama === pilih)) $('pilihTemplate').value = pilih;
+  }
+  function setMode(m, info) {
+    MODE = m; $('infoMode').className = 'mode ' + m; $('infoMode').textContent = info;
+    $('tombolTemplate').style.display = m === 'template' ? 'flex' : 'none';
+    $('tombolNota').style.display = m === 'nota' ? 'flex' : 'none';
+  }
+  function bukaTemplate(nama) {
+    const t = TEMPLATES.find(x => x.nama === nama);
+    editor.innerHTML = t ? t.html : '<div><br></div>';
+    terapkanKertas();
+    setMode('template', 'Mode desain: ketik dan edit bebas seperti di Word. Tulisan {TOTAL}, {DAFTAR_BARANG}, dll. ' +
+      'terisi otomatis dari Kasir. Mau nota manual? Ketik saja lalu tekan CETAK.');
+  }
+  function notaKosong() {
+    editor.innerHTML = '<div><br></div>'; $('pilihTemplate').value = '';
+    setMode('template', 'Kertas kosong: ketik nota kamu, lalu CETAK, atau "Simpan Sebagai..." untuk dijadikan template.');
+    editor.focus();
+  }
+  function htmlEditorBersih() { if (gambarDipilih) gambarDipilih.classList.remove('dipilih'); return editor.innerHTML; }
+  function simpanTpl() { const n = $('pilihTemplate').value; if (!n) return simpanTplBaru(); kirimTemplate(n); }
+  function simpanTplBaru() { const n = prompt('Nama template baru:', ''); if (n) kirimTemplate(n.trim()); }
+  function kirimTemplate(nama) {
+    api('simpanTemplate', nama, htmlEditorBersih()).then(list => {
+      TEMPLATES = list; isiDaftarTemplate(nama); pesan('pesanEditor', 'Template "' + nama + '" tersimpan.', true);
+    }).catch(gagal('pesanEditor'));
+  }
+  function hapusTpl() {
+    const nama = $('pilihTemplate').value;
+    if (!nama || !confirm('Hapus template "' + nama + '"?')) return;
+    api('hapusTemplate', nama).then(list => {
+      TEMPLATES = list; isiDaftarTemplate(SET.templateAktif); bukaTemplate($('pilihTemplate').value);
+      pesan('pesanEditor', 'Template dihapus.', true);
+    }).catch(gagal('pesanEditor'));
+  }
+  function jadikanAktif() {
+    const nama = $('pilihTemplate').value;
+    if (!nama) return pesan('pesanEditor', 'Simpan template dulu sebelum dipakai di Kasir.', false);
+    api('simpanPengaturan', { templateAktif: nama }).then(s => {
+      SET = s; isiDaftarTemplate(nama); pesan('pesanEditor', 'Template "' + nama + '" sekarang dipakai di Kasir.', true);
+    }).catch(gagal('pesanEditor'));
+  }
+
+  /* ---------------- TOOLBAR WORD ---------------- */
+  document.addEventListener('selectionchange', () => {
+    const s = window.getSelection();
+    if (s.rangeCount && editor.contains(s.anchorNode)) rangeTersimpan = s.getRangeAt(0).cloneRange();
+  });
+  function pulihkanSeleksi() {
+    editor.focus();
+    if (rangeTersimpan) { const s = window.getSelection(); s.removeAllRanges(); s.addRange(rangeTersimpan); }
+  }
+  function perintah(cmd, val) { pulihkanSeleksi(); document.execCommand(cmd, false, val || null); }
+  document.querySelectorAll('#toolbar button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+  document.querySelectorAll('#toolbar button[data-cmd]').forEach(b => b.addEventListener('click', () => perintah(b.dataset.cmd)));
+  $('ukuranTeks').onchange = function () { if (this.value) perintah('fontSize', this.value); this.value = ''; };
+  $('jenisHuruf').onchange = function () { if (this.value) perintah('fontName', this.value); this.value = ''; };
+  $('sisipData').onchange = function () { if (this.value) perintah('insertText', this.value); this.value = ''; };
+  $('ukuranGambar').onchange = function () {
+    if (!gambarDipilih) alert('Ketuk gambarnya dulu, lalu pilih ukuran.'); else gambarDipilih.style.width = this.value + '%';
+    this.value = '';
+  };
+  editor.addEventListener('click', e => {
+    if (gambarDipilih) gambarDipilih.classList.remove('dipilih');
+    gambarDipilih = e.target.tagName === 'IMG' ? e.target : null;
+    if (gambarDipilih) gambarDipilih.classList.add('dipilih');
+  });
+  function sisipGaris() { perintah('insertHTML', '<hr class="garis"><div><br></div>'); }
+  function sisipKiriKanan() { perintah('insertHTML', '<div class="kv"><span>Keterangan</span><span>Nilai</span></div><div><br></div>'); }
+  function sisipGambar(input) {
+    const f = input.files[0]; input.value = ''; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const skala = Math.min(1, 300 / img.width), c = document.createElement('canvas');
+        c.width = Math.round(img.width * skala); c.height = Math.round(img.height * skala);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+        const d = ctx.getImageData(0, 0, c.width, c.height);
+        for (let i = 0; i < d.data.length; i += 4) {
+          const g = 0.299 * d.data[i] + 0.587 * d.data[i + 1] + 0.114 * d.data[i + 2];
+          d.data[i] = d.data[i + 1] = d.data[i + 2] = g;
+        }
+        ctx.putImageData(d, 0, 0);
+        perintah('insertHTML', `<div style="text-align:center"><img src="${c.toDataURL('image/jpeg', 0.7)}" style="width:50%"></div>`);
+      };
+      img.src = rd.result;
+    };
+    rd.readAsDataURL(f);
+  }
+
+  /* ---------------- ISI TEMPLATE DARI TRANSAKSI ---------------- */
+  function isiTemplate(html, n) {
+    const daftar = n.items.map(it =>
+      `<span class="item"><span class="item-nama">${esc(it.nama)}</span>` +
+      `<span class="kv"><span>&nbsp;${it.qty} x ${rp(it.harga)}</span><span>${rp(it.qty * it.harga)}</span></span></span>`).join('');
+    const data = { NO_NOTA: esc(n.noNota), TANGGAL: esc(n.tanggal), KASIR: esc(n.kasir), PELANGGAN: esc(n.pelanggan),
+      DAFTAR_BARANG: daftar, SUBTOTAL: rp(n.subtotal), DISKON: rp(n.diskon), TOTAL: rp(n.total),
+      BAYAR: rp(n.bayar), KEMBALI: rp(n.kembali) };
+    return html.replace(/\{([A-Z_]+)\}/g, (m, k) => (k in data ? data[k] : m));
+  }
+  function tampilkanNota(n, langsung) {
+    const t = TEMPLATES.find(x => x.nama === SET.templateAktif) || TEMPLATES[0];
+    if (!t) return alert('Belum ada template nota. Buat dulu di tab Edit Nota.');
+    editor.innerHTML = isiTemplate(t.html, n); terapkanKertas();
+    setMode('nota', 'Nota ' + n.noNota + ' siap. Masih bisa diedit di sini sebelum CETAK (template dan data tersimpan tidak berubah).');
+    bukaTab('tabEditor');
+    if (langsung) {
+      if (btKarakter || btPerangkat) cetakBluetooth();
+      else pesan('pesanEditor', 'Pilih printer Bluetooth dulu (tombol biru di atas), lalu tekan CETAK.', 'info');
+    }
+  }
+
+  /* =====================================================================
+     CETAK: nota diubah jadi gambar hitam-putih, dipotong tepat setelah
+     tulisan terakhir, lalu dikirim sebagai perintah ESC/POS ke printer.
+     ===================================================================== */
+  async function buatRaster() {
+    if (typeof html2canvas === 'undefined') throw new Error('Komponen cetak belum termuat. Periksa internet lalu muat ulang halaman.');
+    const lebar = Number(SET.lebarKertas) === 80 ? 80 : 58;
+    const titik = lebar === 80 ? 576 : 384;            // lebar kepala cetak printer (dots)
+    const area = $('areaRender');
+    area.innerHTML = `<div class="nota" style="width:${lebar}mm;font-size:${Number(SET.ukuranFont) || 11}px">` +
+      htmlEditorBersih() +
+      (SET.tandaBatas !== 'TIDAK' ? '<div class="tanda-potong">- - - - - &#9986; potong di sini - - - - -</div>' : '') + '</div>';
+    const el = area.firstChild;
+    await Promise.all([...el.querySelectorAll('img')].map(i => i.complete ? 1 : new Promise(r => { i.onload = i.onerror = r; })));
+    const kanvas = await html2canvas(el, { scale: titik / el.offsetWidth, backgroundColor: '#ffffff', logging: false });
+    area.innerHTML = '';
+
+    const tinggi = Math.round(kanvas.height * titik / kanvas.width);
+    const c = document.createElement('canvas'); c.width = titik; c.height = tinggi;
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, titik, tinggi);
+    ctx.drawImage(kanvas, 0, 0, titik, tinggi);
+    const px = ctx.getImageData(0, 0, titik, tinggi).data;
+
+    const bpr = titik / 8, bits = new Uint8Array(bpr * tinggi);
+    let barisTerakhir = -1;
+    for (let y = 0; y < tinggi; y++) {
+      for (let x = 0; x < titik; x++) {
+        const i = (y * titik + x) * 4;
+        if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] < 150) {
+          bits[y * bpr + (x >> 3)] |= 0x80 >> (x & 7); barisTerakhir = y;
+        }
+      }
+    }
+    if (barisTerakhir < 0) throw new Error('Nota masih kosong.');
+    const tinggiCetak = barisTerakhir + 1;               // berhenti tepat di tulisan terakhir
+    return { bpr, tinggi: tinggiCetak, bits: bits.subarray(0, bpr * tinggiCetak) };
+  }
+
+  function buatEscPos(r) {
+    const potongan = [new Uint8Array([0x1B, 0x40])];      // reset printer
+    const pita = 128;                                     // kirim per 128 baris titik
+    for (let y = 0; y < r.tinggi; y += pita) {
+      const h = Math.min(pita, r.tinggi - y);
+      potongan.push(new Uint8Array([0x1D, 0x76, 0x30, 0x00, r.bpr & 255, r.bpr >> 8, h & 255, h >> 8]));
+      potongan.push(r.bits.subarray(y * r.bpr, (y + h) * r.bpr));
+    }
+    const feed = Math.max(0, Math.min(6, Number(SET.barisFeed) || 0));
+    if (feed) potongan.push(new Uint8Array([0x1B, 0x64, feed]));       // maju sedikit agar lewat gigi sobek
+    if (SET.potongOtomatis !== 'TIDAK') potongan.push(new Uint8Array([0x1D, 0x56, 0x42, 0x00])); // potong kertas
+    const total = potongan.reduce((s, p) => s + p.length, 0), out = new Uint8Array(total);
+    let o = 0; potongan.forEach(p => { out.set(p, o); o += p.length; });
+    return out;
+  }
+
+  /* ---------------- BLUETOOTH LANGSUNG (Web Bluetooth) ---------------- */
+  const LAYANAN_PRINTER = [
+    '000018f0-0000-1000-8000-00805f9b34fb', 'e7810a71-73ae-499d-8c15-faa9aef0c3f2',
+    '0000ff00-0000-1000-8000-00805f9b34fb', '0000ffe0-0000-1000-8000-00805f9b34fb',
+    '49535343-fe7d-4ae5-8fa9-9fafd205e455', '0000fee7-0000-1000-8000-00805f9b34fb',
+    '0000ae30-0000-1000-8000-00805f9b34fb', '0000af30-0000-1000-8000-00805f9b34fb',
+  ];
+  let btPerangkat = null, btKarakter = null;
+
+  function statusBT(teks, on) { $('statusBT').textContent = teks; $('statusBT').className = 'status-bt' + (on ? ' on' : ''); }
+
+  async function pilihPrinter() {
+    if (!navigator.bluetooth) {
+      const iPhone = /iPhone|iPad|iPod/i.test(navigator.userAgent);
+      throw new Error(DI_APPS_SCRIPT
+        ? 'Cetak Bluetooth langsung tidak diizinkan Google di halaman Apps Script. Buka versi GitHub Pages (lihat panduan)' +
+          (iPhone ? ' di aplikasi Bluefy.' : ', atau pakai "Cetak via RawBT".')
+        : iPhone
+          ? 'Safari dan Chrome di iPhone tidak mendukung Bluetooth dari halaman web. Buka halaman ini di aplikasi Bluefy (gratis di App Store).'
+          : 'Browser ini tidak mendukung Bluetooth langsung. Pakai Google Chrome di Android atau laptop, dan pastikan Bluetooth & Lokasi HP aktif.');
+    }
+    btPerangkat = await navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices: LAYANAN_PRINTER });
+    btPerangkat.addEventListener('gattserverdisconnected', () => {
+      btKarakter = null; statusBT('Terputus: ' + (btPerangkat.name || 'printer') + ' (akan disambung lagi saat CETAK)', false);
+    });
+    await sambungPrinter();
+  }
+
+  async function sambungPrinter() {
+    statusBT('Menyambung ke ' + (btPerangkat.name || 'printer') + '...', false);
+    const server = await btPerangkat.gatt.connect();
+    let layanan = [];
+    try { layanan = await server.getPrimaryServices(); } catch (e) { layanan = []; }
+    for (const s of layanan) {
+      for (const k of await s.getCharacteristics()) {
+        if (k.properties.writeWithoutResponse || k.properties.write) {
+          btKarakter = k; statusBT('Terhubung: ' + (btPerangkat.name || 'printer'), true); return;
+        }
+      }
+    }
+    btKarakter = null;
+    throw new Error('Perangkat ini tersambung, tapi bukan printer yang bisa dikirimi data lewat Bluetooth langsung (BLE). ' +
+      'Pastikan yang dipilih printernya, atau pakai "Cetak via RawBT".');
+  }
+
+  async function kirimKePrinter(data) {
+    if (!btKarakter) await sambungPrinter();
+    const tanpaRespon = btKarakter.properties.writeWithoutResponse && btKarakter.writeValueWithoutResponse;
+    const ukuran = 100;
+    for (let i = 0; i < data.length; i += ukuran) {
+      const bagian = data.slice(i, i + ukuran);
+      if (tanpaRespon) { await btKarakter.writeValueWithoutResponse(bagian); await tidur(15); }
+      else await btKarakter.writeValue(bagian);
+    }
+  }
+
+  async function pilihPrinterKlik() {
+    try { await pilihPrinter(); pesan('pesanEditor', 'Printer siap. Tekan CETAK.', true); }
+    catch (e) { if (e.name !== 'NotFoundError') pesan('pesanEditor', e.message || e, false); }
+  }
+
+  async function cetakBluetooth() {
+    try {
+      // Daftar Bluetooth di sekitar harus dibuka langsung dari ketukan tombol, jadi dilakukan paling awal
+      if (!btPerangkat) await pilihPrinter();
+      pesan('pesanEditor', 'Menyiapkan nota...', 'info');
+      const data = buatEscPos(await buatRaster());
+      pesan('pesanEditor', 'Mengirim ke printer...', 'info');
+      await kirimKePrinter(data);
+      pesan('pesanEditor', 'Selesai dicetak.', true);
+    } catch (e) {
+      if (e.name === 'NotFoundError') return pesan('pesanEditor', 'Batal memilih printer.', 'info');
+      pesan('pesanEditor', e.message || e, false);
+    }
+  }
+
+  /* ---------------- CADANGAN: RawBT & dialog cetak ---------------- */
+  async function cetakRawBT() {
+    try {
+      const data = buatEscPos(await buatRaster());
+      let biner = '';
+      for (let i = 0; i < data.length; i += 8192) biner += String.fromCharCode.apply(null, data.subarray(i, i + 8192));
+      const a = document.createElement('a');
+      a.href = 'intent:base64,' + btoa(biner) + '#Intent;scheme=rawbt;package=ru.a402d.rawbtprinter;end;';
+      a.target = '_top'; document.body.appendChild(a); a.click(); a.remove();
+    } catch (e) { pesan('pesanEditor', e.message || e, false); }
+  }
+  function cetakDialog() {
+    const lebar = Number(SET.lebarKertas) === 80 ? 80 : 58, area = $('areaCetak');
+    area.innerHTML = `<div class="nota" style="width:${lebar}mm;font-size:${Number(SET.ukuranFont) || 11}px">` + htmlEditorBersih() + '</div>';
+    area.style.display = 'block';
+    const tinggiMm = Math.ceil(area.scrollHeight * 25.4 / 96) + 2;
+    $('pageStyle').textContent = `@page { size: ${lebar}mm ${tinggiMm}mm; margin: 0; }`;
+    area.style.display = ''; window.print();
+  }
+
+  /* ---------------- KASIR ---------------- */
+  function tambahItem() {
+    const p = PRODUK[$('pilihProduk').value], q = Number($('qty').value) || 1;
+    if (!p) return;
+    const ada = KERANJANG.find(it => it.nama === p.nama && it.harga === p.harga);
+    if (ada) ada.qty += q; else KERANJANG.push({ nama: p.nama, harga: p.harga, qty: q });
+    $('qty').value = 1; renderKeranjang();
+  }
+  function tambahManual() {
+    const nama = $('manualNama').value.trim(), harga = Number($('manualHarga').value) || 0, q = Number($('qty').value) || 1;
+    if (!nama || !harga) return pesan('pesanKasir', 'Isi nama dan harga barang manual.', false);
+    KERANJANG.push({ nama, harga, qty: q }); $('manualNama').value = ''; $('manualHarga').value = ''; renderKeranjang();
+  }
+  function ubahQty(i, d) { KERANJANG[i].qty += d; if (KERANJANG[i].qty <= 0) KERANJANG.splice(i, 1); renderKeranjang(); }
+  function renderKeranjang() {
+    $('keranjang').innerHTML = KERANJANG.length ? KERANJANG.map((it, i) => `
+      <tr><td>${esc(it.nama)}<br><small>Rp ${rp(it.harga)}</small></td>
+      <td class="angka"><button onclick="ubahQty(${i},-1)">-</button> ${it.qty} <button onclick="ubahQty(${i},1)">+</button></td>
+      <td class="angka">${rp(it.qty * it.harga)}</td></tr>`).join('')
+      : '<tr><td colspan="3" style="color:#999">Keranjang kosong</td></tr>';
+    hitung();
+  }
+  function hitung() {
+    const sub = KERANJANG.reduce((s, it) => s + it.qty * it.harga, 0), disk = Number($('diskon').value) || 0;
+    const tot = Math.max(sub - disk, 0), bayar = Number($('bayar').value) || 0;
+    $('subtotal').textContent = rp(sub); $('total').textContent = 'Rp ' + rp(tot);
+    $('kembali').textContent = bayar ? rp(bayar - tot) : '0';
+    return { disk, tot, bayar };
+  }
+  function kosongkan() { KERANJANG = []; $('diskon').value = 0; $('bayar').value = ''; $('pelanggan').value = ''; renderKeranjang(); }
+  function simpanTrx() {
+    const h = hitung();
+    if (!KERANJANG.length) return pesan('pesanKasir', 'Keranjang masih kosong.', false);
+    const btn = $('btnSimpan'); btn.disabled = true; btn.textContent = 'Menyimpan...';
+    api('simpanTransaksi', { items: KERANJANG, diskon: h.disk, bayar: h.bayar || h.tot,
+      kasir: $('kasirNama').value, pelanggan: $('pelanggan').value })
+      .then(n => { pesan('pesanKasir', 'Tersimpan: ' + n.noNota, true); kosongkan(); tampilkanNota(n, $('langsungCetak').checked); })
+      .catch(gagal('pesanKasir'))
+      .finally(() => { btn.disabled = false; btn.textContent = 'Simpan Nota'; });
+  }
+
+  /* ---------------- RIWAYAT ---------------- */
+  function muatRiwayat() {
+    api('getRiwayat').then(list => {
+      $('tabelRiwayat').innerHTML = list.length ? list.map(r => `
+        <tr><td>${esc(r.noNota)}</td><td>${esc(r.tanggal)}</td><td class="angka">${rp(r.total)}</td>
+        <td><button class="btn abu" onclick="bukaNotaLama('${esc(r.noNota)}')">Buka</button></td></tr>`).join('')
+        : '<tr><td colspan="4" style="color:#999">Belum ada transaksi</td></tr>';
+    }).catch(e => alert(e.message || e));
+  }
+  function bukaNotaLama(no) { if (no) api('getNota', no).then(n => tampilkanNota(n, false)).catch(e => alert(e.message || e)); }
+</script>
+</body>
+</html>
