@@ -60,6 +60,9 @@
   .nota img { max-width: 100%; height: auto; }
   .nota img.dipilih { outline: 2px dashed #2463a8; }
   .nota p { margin: 0; }
+  /* Gaya struk kasir: 32 huruf per baris seperti font bawaan printer 58 mm */
+  .nota .nota-struk { white-space: pre; font-family: 'Courier New', monospace; font-size: 2.62mm; line-height: 1.5; }
+  .nota .nota-struk img { display: block; }
   .nota .tanda-potong { text-align: center; font-size: 10px; margin-top: 4px; white-space: nowrap; overflow: hidden; }
   #editor { min-height: 40mm; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 
@@ -170,6 +173,9 @@
         <option value="{DAFTAR_BARANG}">Daftar Barang</option><option value="{SUBTOTAL}">Subtotal</option>
         <option value="{DISKON}">Diskon</option><option value="{TOTAL}">Total</option>
         <option value="{BAYAR}">Bayar</option><option value="{KEMBALI}">Kembali</option>
+        <option value="{TGL}">Tanggal pendek (26-11-26)</option><option value="{JAM}">Jam (17:32:35)</option>
+        <option value="{DAFTAR_BARANG_RINGKAS}">Daftar Barang 1 baris</option>
+        <option value="{JUMLAH_BARIS}">Jumlah baris (BRS)</option><option value="{JUMLAH_QTY}">Jumlah qty (QTY)</option>
       </select>
       <span class="sep"></span>
       <button data-cmd="undo">Undo</button>
@@ -426,7 +432,19 @@
     const daftar = n.items.map(it =>
       `<span class="item"><span class="item-nama">${esc(it.nama)}</span>` +
       `<span class="kv"><span>&nbsp;${it.qty} x ${rp(it.harga)}</span><span>${rp(it.qty * it.harga)}</span></span></span>`).join('');
+    // Daftar barang 1 baris per barang, kolom rata seperti struk kasir (32 huruf):
+    // "CLEO 600 62000  x1 =      62.000"
+    const ringkas = n.items.map(it => {
+      const kiri = it.nama + ' ' + Math.round(it.harga);
+      const ekor = ('x' + it.qty).padEnd(3) + '=' + rp(it.qty * it.harga).padStart(12);
+      return kiri.length <= 15 ? '<div>' + esc(kiri.padEnd(16)) + esc(ekor) + '</div>'
+        : '<div>' + esc(it.nama) + '</div><div>' + esc(('  ' + Math.round(it.harga)).padEnd(16)) + esc(ekor) + '</div>';
+    }).join('');
+    const tg = String(n.tanggal || ''), mT = tg.match(/(\d{2})\/(\d{2})\/\d{2}(\d{2})\s*(\d{2}:\d{2}(?::\d{2})?)?/);
     const data = { NO_NOTA: esc(n.noNota), TANGGAL: esc(n.tanggal), KASIR: esc(n.kasir), PELANGGAN: esc(n.pelanggan),
+      TGL: mT ? mT[1] + '-' + mT[2] + '-' + mT[3] : esc(tg), JAM: mT && mT[4] ? mT[4] : '',
+      JUMLAH_BARIS: n.items.length, JUMLAH_QTY: n.items.reduce((s, it) => s + Number(it.qty), 0),
+      DAFTAR_BARANG_RINGKAS: ringkas,
       DAFTAR_BARANG: daftar, SUBTOTAL: rp(n.subtotal), DISKON: rp(n.diskon), TOTAL: rp(n.total),
       BAYAR: rp(n.bayar), KEMBALI: rp(n.kembali) };
     return html.replace(/\{([A-Z_]+)\}/g, (m, k) => (k in data ? data[k] : m));
@@ -489,8 +507,14 @@
       potongan.push(new Uint8Array([0x1D, 0x76, 0x30, 0x00, r.bpr & 255, r.bpr >> 8, h & 255, h >> 8]));
       potongan.push(r.bits.subarray(y * r.bpr, (y + h) * r.bpr));
     }
-    const feed = Math.max(0, Math.min(6, Number(SET.barisFeed) || 0));
-    if (feed) potongan.push(new Uint8Array([0x1B, 0x64, feed]));       // maju sedikit agar lewat gigi sobek
+    // Maju kertas kosong sesudah tulisan terakhir agar lewat gigi sobek. Dikirim sebagai baris gambar
+    // putih (bukan perintah ESC d) supaya pasti dijalankan semua printer. 1 baris = 30 titik (±3,75 mm).
+    const feed = Math.max(0, Math.min(10, Number(SET.barisFeed) || 0));
+    for (let sisa = feed * 30; sisa > 0; sisa -= 128) {
+      const h = Math.min(128, sisa);
+      potongan.push(new Uint8Array([0x1D, 0x76, 0x30, 0x00, r.bpr & 255, r.bpr >> 8, h & 255, h >> 8]));
+      potongan.push(new Uint8Array(r.bpr * h));
+    }
     if (SET.potongOtomatis !== 'TIDAK') potongan.push(new Uint8Array([0x1D, 0x56, 0x42, 0x00])); // potong kertas
     const total = potongan.reduce((s, p) => s + p.length, 0), out = new Uint8Array(total);
     let o = 0; potongan.forEach(p => { out.set(p, o); o += p.length; });
@@ -544,12 +568,19 @@
 
   async function kirimKePrinter(data) {
     if (!btKarakter) await sambungPrinter();
-    const tanpaRespon = btKarakter.properties.writeWithoutResponse && btKarakter.writeValueWithoutResponse;
-    const ukuran = 100;
+    // Utamakan kirim "dengan balasan": printer mengonfirmasi tiap potongan, jadi tidak ada data yang
+    // hilang di tengah jalan (data hilang membuat printer berhenti sebelum nota selesai).
+    const k = btKarakter;
+    const pakaiBalasan = k.properties.write && k.writeValueWithResponse;
+    const ukuran = pakaiBalasan ? 100 : 20;
+    let terakhir = -1;
     for (let i = 0; i < data.length; i += ukuran) {
       const bagian = data.slice(i, i + ukuran);
-      if (tanpaRespon) { await btKarakter.writeValueWithoutResponse(bagian); await tidur(15); }
-      else await btKarakter.writeValue(bagian);
+      if (pakaiBalasan) await k.writeValueWithResponse(bagian);
+      else if (k.writeValueWithoutResponse) { await k.writeValueWithoutResponse(bagian); await tidur(i % 2000 < ukuran ? 60 : 12); }
+      else await k.writeValue(bagian);
+      const persen = Math.floor((i + bagian.length) * 100 / data.length);
+      if (persen !== terakhir && persen % 5 === 0) { terakhir = persen; pesan('pesanEditor', 'Mengirim ke printer... ' + persen + '%', 'info'); }
     }
   }
 
@@ -566,7 +597,7 @@
       const data = buatEscPos(await buatRaster());
       pesan('pesanEditor', 'Mengirim ke printer...', 'info');
       await kirimKePrinter(data);
-      pesan('pesanEditor', 'Selesai dicetak.', true);
+      pesan('pesanEditor', 'Selesai dikirim 100%. Tunggu printer berhenti, baru sobek kertasnya.', true);
     } catch (e) {
       if (e.name === 'NotFoundError') return pesan('pesanEditor', 'Batal memilih printer.', 'info');
       pesan('pesanEditor', e.message || e, false);
